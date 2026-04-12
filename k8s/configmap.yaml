@@ -1,0 +1,67 @@
+# ConfigMap created from config.yaml at deploy time:
+#
+#   kubectl create configmap nudge-config \
+#     --namespace nudge \
+#     --from-file=config.yaml=config.yaml
+#
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nudge-config
+  namespace: nudge
+  labels:
+    app.kubernetes.io/name: nudge
+data:
+  config.yaml: |
+    ado:
+      organization: "your-org"
+      project: "your-project"
+
+    round_robin:
+      timeout_minutes: 60
+      poll_interval_seconds: 120
+      escalation_check_seconds: 60
+
+    dashboard:
+      host: "0.0.0.0"
+      port: 51032
+
+    notifications:
+      enabled: false  # No desktop notifications in K8s — use Teams messaging
+
+    teams:
+      enabled: true
+      send_to_approver: true
+      send_status_to_self: true
+      team_approvals_chat: "Team Approvals"
+
+    mode: "test"
+
+    test_approvers:
+      - alias: "yourname"
+        name: "Your Name"
+        email: "yourname@contoso.com"
+
+    prod_approvers:
+      - alias: "ic1"
+        name: "IC One"
+        email: "ic1@microsoft.com"
+      - alias: "ic2"
+        name: "IC Two"
+        email: "ic2@microsoft.com"
+      - alias: "ic3"
+        name: "IC Three"
+        email: "ic3@microsoft.com"
+      - alias: "ic4"
+        name: "IC Four"
+        email: "ic4@microsoft.com"
+      - alias: "ic5"
+        name: "IC Five"
+        email: "ic5@microsoft.com"
+      - alias: "ic6"
+        name: "IC Six"
+        email: "ic6@microsoft.com"
+      - alias: "ic7"
+        name: "IC Seven"
+        email: "ic7@microsoft.com"
+

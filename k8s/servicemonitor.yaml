@@ -1,0 +1,24 @@
+# ServiceMonitor for Prometheus Operator
+# This tells your existing Prometheus to scrape the nudge /metrics endpoint
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: nudge
+  namespace: nudge
+  labels:
+    app.kubernetes.io/name: nudge
+    # Match your Prometheus operator's serviceMonitorSelector
+    # Adjust this label if your Prometheus uses a different selector
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nudge
+  namespaceSelector:
+    matchNames:
+      - nudge
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s

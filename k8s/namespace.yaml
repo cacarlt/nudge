@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nudge
+  labels:
+    app.kubernetes.io/name: nudge
+    app.kubernetes.io/part-of: nudge

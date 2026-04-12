@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: nudge
+  namespace: nudge
+  labels:
+    app.kubernetes.io/name: nudge
+    app.kubernetes.io/component: server
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 51032
+      targetPort: http
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: nudge

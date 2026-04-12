@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nudge</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <!-- Navigation Bar -->
+    <header>
+        <div class="header-left">
+            <h1>Nudge</h1>
+            <span class="mode-badge mode-{{ mode }}">{{ mode | upper }}</span>
+        </div>
+        <nav class="nav-tabs">
+            <button class="nav-tab active" data-tab="approvals">Approvals</button>
+            <button class="nav-tab" data-tab="submit">Submit</button>
+            <button class="nav-tab" data-tab="ics">ICs</button>
+            <button class="nav-tab" data-tab="metrics">Metrics</button>
+            <button class="nav-tab" data-tab="templates">Templates</button>
+            <button class="nav-tab" data-tab="logs">Logs</button>
+        </nav>
+        <div class="header-right">
+            <div class="stats">
+                <span class="stat active">Active <strong>{{ active }}</strong></span>
+                <span class="stat approved">Approved <strong>{{ approved }}</strong></span>
+            </div>
+            <button onclick="toggleMode()" class="btn btn-mode" title="Switch between test and prod">
+                {% if mode == "test" %}Switch to Prod{% else %}Switch to Test{% endif %}
+            </button>
+        </div>
+    </header>
+
+    <main>
+        <!-- Auth banner — shown when not logged in -->
+        <div id="auth-banner" class="auth-banner" style="display:none">
+            <div class="auth-content" id="auth-content">
+                <div>
+                    <strong>Not authenticated</strong> — run this on your host machine to provide tokens:
+                    <pre class="auth-command">.\refresh-tokens.ps1</pre>
+                    <small>Tokens are valid for ~1 hour. Re-run to refresh. Requires <code>az login</code> on your host.</small>
+                </div>
+            </div>
+        </div>
+
+        <!-- ═══ Tab: Approvals ═══ -->
+        <section id="tab-approvals" class="tab-content active">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Title</th>
+                        <th>Type</th>
+                        <th>Pings</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in approvals %}
+                    <tr class="status-{{ row.status }}" id="row-{{ row.id }}">
+                        <td>
+                            <a href="{{ row.source_url }}" target="_blank" title="{{ row.id }}">
+                                {{ row.title }}
+                            </a>
+                        </td>
+                        <td><span class="badge type-{{ row.type|lower }}">{{ row.type }}</span></td>
+                        <td>{{ row.ping_count }}/{{ row.max_pings }}</td>
+                        <td><span class="badge status-badge-{{ row.status }}">{{ row.status }}</span></td>
+                        <td class="actions">
+                            {% if row.status == "team_chat_pending" %}
+                            <button onclick="action('{{ row.id }}', 'done')" class="btn btn-ok" title="Mark as done/approved">Done</button>
+                            <button onclick="action('{{ row.id }}', 'pause')" class="btn btn-warn" title="Pause tracking">Pause</button>
+                            <button onclick="action('{{ row.id }}', 'stop')" class="btn btn-danger" title="Stop tracking">Stop</button>
+                            {% elif row.status == "pinging" %}
+                            <button onclick="action('{{ row.id }}', 'done')" class="btn btn-ok" title="Mark as done/approved">Done</button>
+                            <button onclick="action('{{ row.id }}', 'pause')" class="btn btn-warn" title="Pause tracking">Pause</button>
+                            <button onclick="action('{{ row.id }}', 'stop')" class="btn btn-danger" title="Stop tracking">Stop</button>
+                            {% elif row.status == "needs_round_robin" %}
+                            <button onclick="action('{{ row.id }}', 'done')" class="btn btn-ok" title="Mark as done/approved">Done</button>
+                            <button onclick="action('{{ row.id }}', 'requeue')" class="btn btn-warn" title="Re-queue into rotation">Requeue</button>
+                            <button onclick="action('{{ row.id }}', 'stop')" class="btn btn-danger" title="Stop tracking">Stop</button>
+                            {% elif row.status == "paused" %}
+                            <button onclick="action('{{ row.id }}', 'resume')" class="btn btn-ok" title="Resume tracking">Resume</button>
+                            <button onclick="action('{{ row.id }}', 'stop')" class="btn btn-danger" title="Stop tracking">Stop</button>
+                            {% elif row.status == "stopped" %}
+                            <button onclick="action('{{ row.id }}', 'requeue')" class="btn btn-ok" title="Re-queue into rotation">Requeue</button>
+                            {% endif %}
+                            <button onclick="openEditModal('{{ row.id }}', `{{ row.title|e }}`, `{{ row.source_url|e }}`)" class="btn btn-info" title="Edit title/URL">Edit</button>
+                            <button onclick="viewDetails('{{ row.id }}')" class="btn btn-info" title="View details">Details</button>
+                            <button onclick="deleteApproval('{{ row.id }}')" class="btn btn-danger btn-sm" title="Delete permanently">×</button>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="5" class="empty">No approval requests tracked yet. Use the Submit tab to add one.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% if hidden_count > 0 %}
+            <p class="hidden-info">{{ hidden_count }} completed/stopped items older than 24h are hidden. <a href="/api/approvals">View all via API</a></p>
+            {% endif %}
+        </section>
+
+        <!-- ═══ Tab: Submit ═══ -->
+        <section id="tab-submit" class="tab-content">
+            <div class="submit-section">
+                <h2>Submit Approval Request</h2>
+                <p class="submit-info">
+                    {% if mode == "test" %}
+                    <strong>Test mode</strong> — all messages are sent to yourself for testing.
+                    {% else %}
+                    <strong>Prod mode</strong> — requests post to <em>Team Approvals</em> chat. Optionally DM a specific IC.
+                    {% endif %}
+                </p>
+                <form id="submit-form" onsubmit="submitApproval(event)">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="submit-url">Link</label>
+                            <input type="url" id="submit-url" placeholder="https://dev.azure.com/org/project/_git/repo/pullrequest/123" required>
+                        </div>
+                        <div class="form-group form-group-sm">
+                            <label for="submit-type">Type</label>
+                            <select id="submit-type">
+                                <option value="PR">PR</option>
+                                <option value="Build">Build</option>
+                                <option value="Release">Release</option>
+                                <option value="JIT">JIT</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="submit-title">Title</label>
+                            <input type="text" id="submit-title" placeholder="Brief description" required>
+                        </div>
+                        <div class="form-group form-group-btn">
+                            <button type="submit" class="btn btn-ok btn-lg">Submit</button>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="submit-post-to-chat" checked>
+                                Post to team chat
+                            </label>
+                            <small>If unchecked, the request is tracked in the dashboard only — no Teams message is sent.</small>
+                        </div>
+                    </div>
+                    {% if mode == "prod" %}
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="submit-direct-to">Direct message</label>
+                            <select id="submit-direct-to">
+                                <option value="">-- Team chat only --</option>
+                                {% for a in prod_approvers %}
+                                <option value="{{ a.email }}">{{ a.name }}</option>
+                                {% endfor %}
+                            </select>
+                            <small>Optionally DM a specific IC in addition to the team chat post.</small>
+                        </div>
+                    </div>
+                    {% endif %}
+                    <div id="submit-result" class="submit-result" style="display:none"></div>
+                </form>
+            </div>
+        </section>
+
+        <!-- ═══ Tab: ICs ═══ -->
+        <section id="tab-ics" class="tab-content">
+            <div class="ics-section">
+                <!-- Active approvers (current mode) -->
+                <div class="ics-group">
+                    <div class="ics-group-header">
+                        <h2>Active Approvers <span class="mode-badge mode-{{ mode }}">{{ mode | upper }}</span></h2>
+                        <button onclick="refreshPresence()" class="btn btn-info btn-sm">Refresh</button>
+                    </div>
+                    <div class="presence-grid">
+                        {% for a in approvers %}
+                        <div class="presence-card {{ 'presence-available' if a.available else 'presence-skipped' }}">
+                            <div class="presence-indicator {{ 'dot-available' if a.available else 'dot-skipped' }}"></div>
+                            <div class="presence-info">
+                                <strong>{{ a.name }}</strong>
+                                <span class="alias">{{ a.alias }}</span>
+                            </div>
+                            <span class="presence-status">{{ a.availability }}</span>
+                            {% if not a.available %}
+                            <span class="skipped-tag">SKIPPED</span>
+                            {% endif %}
+                        </div>
+                        {% else %}
+                        <div class="presence-empty">No approvers configured for {{ mode }} mode.</div>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <!-- Prod approvers -->
+                <div class="ics-group {{ 'ics-inactive' if mode == 'test' else '' }}">
+                    <div class="ics-group-header">
+                        <h2>Prod ICs <span class="mode-badge mode-prod">PROD</span>
+                            {% if mode == "test" %}<small>(inactive)</small>{% endif %}
+                        </h2>
+                    </div>
+                    <div class="presence-grid">
+                        {% for a in prod_approvers %}
+                        <div class="presence-card {{ 'presence-inactive' if mode == 'test' else 'presence-available' }}">
+                            <div class="presence-indicator {{ 'dot-inactive' if mode == 'test' else 'dot-available' }}"></div>
+                            <div class="presence-info">
+                                <strong>{{ a.name }}</strong>
+                                <span class="alias">{{ a.alias }}</span>
+                            </div>
+                            <span class="presence-status">{{ 'Inactive mode' if mode == 'test' else a.email }}</span>
+                        </div>
+                        {% else %}
+                        <div class="presence-empty">No prod approvers configured.</div>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <!-- Test approvers -->
+                {% if mode == "prod" %}
+                <div class="ics-group ics-inactive">
+                    <h2>Test Approvers <span class="mode-badge mode-test">TEST</span> <small>(inactive)</small></h2>
+                    <div class="presence-grid">
+                        {% for a in test_approvers %}
+                        <div class="presence-card presence-inactive">
+                            <div class="presence-indicator dot-inactive"></div>
+                            <div class="presence-info">
+                                <strong>{{ a.name }}</strong>
+                                <span class="alias">{{ a.alias }}</span>
+                            </div>
+                            <span class="presence-status">Inactive mode</span>
+                        </div>
+                        {% else %}
+                        <div class="presence-empty">No test approvers configured.</div>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+        </section>
+
+        <!-- ═══ Tab: Metrics ═══ -->
+        <section id="tab-metrics" class="tab-content">
+            <div class="metrics-panel" id="metrics-panel">
+                <div class="metric-card">
+                    <span class="metric-value" id="m-created">—</span>
+                    <span class="metric-label">Created</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-value" id="m-approved">—</span>
+                    <span class="metric-label">Approved</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-value" id="m-escalations">—</span>
+                    <span class="metric-label">Escalations</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-value" id="m-teams-sent">—</span>
+                    <span class="metric-label">Teams Msgs</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-value" id="m-polls">—</span>
+                    <span class="metric-label">ADO Polls</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-value" id="m-avg-time">—</span>
+                    <span class="metric-label">Avg Approval (min)</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-value" id="m-uptime">—</span>
+                    <span class="metric-label">Uptime</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- ═══ Tab: Templates ═══ -->
+        <section id="tab-templates" class="tab-content">
+            <div class="templates-section">
+                <div class="templates-header">
+                    <h2>Message Templates</h2>
+                    <p class="templates-info">Customize the messages sent to ICs. Use <code>{variable}</code> placeholders for dynamic content.</p>
+                </div>
+                <div id="templates-list" class="templates-list">
+                    <div class="log-empty">Loading templates...</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ═══ Tab: Logs ═══ -->
+        <section id="tab-logs" class="tab-content">
+            <div class="log-section">
+                <div class="log-header">
+                    <h2>Logs</h2>
+                    <div class="log-controls">
+                        <select id="log-level" onchange="refreshLogs()">
+                            <option value="">All Levels</option>
+                            <option value="ERROR">Error</option>
+                            <option value="WARNING">Warning</option>
+                            <option value="INFO">Info</option>
+                            <option value="DEBUG">Debug</option>
+                        </select>
+                        <button onclick="refreshLogs()" class="btn btn-info">Refresh</button>
+                    </div>
+                </div>
+                <div class="log-viewer" id="log-viewer">
+                    <div class="log-empty">Loading logs…</div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Detail modal -->
+    <div id="modal" class="modal" style="display:none">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal()">&times;</span>
+            <h2 id="modal-title"></h2>
+            <div id="modal-body"></div>
+        </div>
+    </div>
+
+    <!-- Edit modal -->
+    <div id="edit-modal" class="modal" style="display:none">
+        <div class="modal-content">
+            <span class="close" onclick="closeEditModal()">&times;</span>
+            <h2>Edit Approval</h2>
+            <input type="hidden" id="edit-id">
+            <div class="form-group">
+                <label for="edit-title">Title</label>
+                <input type="text" id="edit-title">
+            </div>
+            <div class="form-group">
+                <label for="edit-url">URL</label>
+                <input type="url" id="edit-url">
+            </div>
+            <div style="margin-top:1rem">
+                <button onclick="saveEdit()" class="btn btn-ok">Save</button>
+                <button onclick="closeEditModal()" class="btn btn-warn">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ── Tab navigation ───────────────────────────────────────────
+        document.querySelectorAll('.nav-tab').forEach(tab => {
+            tab.addEventListener('click', () => {
+                document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
+                document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+                tab.classList.add('active');
+                document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
+            });
+        });
+
+        // ── Approval actions ─────────────────────────────────────────
+        async function action(id, act) {
+            const resp = await fetch(`/api/approvals/${id}/${act}`, { method: 'POST' });
+            if (resp.ok) { location.reload(); }
+            else { const err = await resp.json(); alert(err.detail || 'Action failed'); }
+        }
+
+        async function deleteApproval(id) {
+            if (!confirm('Permanently delete this approval request?')) return;
+            const resp = await fetch(`/api/approvals/${id}`, { method: 'DELETE' });
+            if (resp.ok) { location.reload(); }
+            else { const err = await resp.json(); alert(err.detail || 'Delete failed'); }
+        }
+
+        async function teamChatApprove(id) {
+            const resp = await fetch(`/api/approvals/${id}/team-chat-approve`, { method: 'POST' });
+            if (resp.ok) { location.reload(); }
+            else { const err = await resp.json(); alert(err.detail || 'Action failed'); }
+        }
+
+        async function startRoundRobin(id) {
+            const resp = await fetch(`/api/approvals/${id}/start-round-robin`, { method: 'POST' });
+            if (resp.ok) { location.reload(); }
+            else { const err = await resp.json(); alert(err.detail || 'Action failed'); }
+        }
+
+        // ── Mode toggle ──────────────────────────────────────────────
+        async function toggleMode() {
+            const current = '{{ mode }}';
+            const newMode = current === 'test' ? 'prod' : 'test';
+            if (!confirm(`Switch to ${newMode.toUpperCase()} mode? Active approver list will change.`)) return;
+            const resp = await fetch('/api/mode', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mode: newMode }),
+            });
+            if (resp.ok) { location.reload(); }
+            else { alert('Failed to toggle mode'); }
+        }
+
+        // ── Detail modal ─────────────────────────────────────────────
+        async function viewDetails(id) {
+            const resp = await fetch(`/api/approvals/${id}`);
+            if (!resp.ok) { alert('Failed to load details'); return; }
+            const data = await resp.json();
+
+            document.getElementById('modal-title').textContent = data.title;
+            let html = `<p><strong>Type:</strong> ${data.type} | <strong>Status:</strong> ${data.status}</p>`;
+            html += `<p><a href="${data.source_url}" target="_blank">Open in ADO ↗</a></p>`;
+            if (data.time_remaining_seconds !== null) {
+                html += `<p><strong>Time remaining:</strong> ${Math.floor(data.time_remaining_seconds / 60)}m</p>`;
+            }
+            html += '<h3>Assignment History</h3><table class="detail-table"><thead><tr><th>Approver</th><th>Status</th><th>Assigned</th><th>Responded</th></tr></thead><tbody>';
+            for (const a of data.assignments) {
+                html += `<tr><td>${a.approver} (${a.alias})</td><td>${a.status}</td><td>${a.assigned_at || '—'}</td><td>${a.responded_at || '—'}</td></tr>`;
+            }
+            html += '</tbody></table>';
+            html += '<h3>Audit Log</h3><table class="detail-table"><thead><tr><th>Action</th><th>Details</th><th>Time</th></tr></thead><tbody>';
+            for (const e of data.audit) {
+                html += `<tr><td>${e.action}</td><td>${e.details}</td><td>${e.timestamp || ''}</td></tr>`;
+            }
+            html += '</tbody></table>';
+            document.getElementById('modal-body').innerHTML = html;
+            document.getElementById('modal').style.display = 'flex';
+        }
+
+        function closeModal() { document.getElementById('modal').style.display = 'none'; }
+        document.getElementById('modal').addEventListener('click', function(e) { if (e.target === this) closeModal(); });
+
+        // ── Edit modal ───────────────────────────────────────────────
+        function openEditModal(id, title, url) {
+            document.getElementById('edit-id').value = id;
+            document.getElementById('edit-title').value = title;
+            document.getElementById('edit-url').value = url;
+            document.getElementById('edit-modal').style.display = 'flex';
+        }
+        function closeEditModal() { document.getElementById('edit-modal').style.display = 'none'; }
+        document.getElementById('edit-modal').addEventListener('click', function(e) { if (e.target === this) closeEditModal(); });
+
+        async function saveEdit() {
+            const id = document.getElementById('edit-id').value;
+            const title = document.getElementById('edit-title').value;
+            const url = document.getElementById('edit-url').value;
+            const resp = await fetch(`/api/approvals/${id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title, source_url: url }),
+            });
+            if (resp.ok) { closeEditModal(); location.reload(); }
+            else { const err = await resp.json(); alert(err.detail || 'Save failed'); }
+        }
+
+        // ── Metrics auto-refresh ─────────────────────────────────────
+        function formatUptime(seconds) {
+            const h = Math.floor(seconds / 3600);
+            const m = Math.floor((seconds % 3600) / 60);
+            return h > 0 ? `${h}h ${m}m` : `${m}m`;
+        }
+        async function refreshMetrics() {
+            try {
+                const resp = await fetch('/api/metrics');
+                const m = await resp.json();
+                document.getElementById('m-created').textContent = m.requests_created;
+                document.getElementById('m-approved').textContent = m.requests_approved;
+                document.getElementById('m-escalations').textContent = m.escalations_total;
+                document.getElementById('m-teams-sent').textContent = m.teams_messages_sent;
+                document.getElementById('m-polls').textContent = m.ado_polls_total;
+                document.getElementById('m-avg-time').textContent =
+                    m.avg_approval_time_seconds > 0 ? (m.avg_approval_time_seconds / 60).toFixed(1) : '—';
+                document.getElementById('m-uptime').textContent = formatUptime(m.uptime_seconds);
+            } catch (e) { console.error('Metrics fetch failed', e); }
+        }
+
+        // ── Logs auto-refresh ────────────────────────────────────────
+        async function refreshLogs() {
+            try {
+                const level = document.getElementById('log-level').value;
+                const url = level ? `/api/logs?limit=100&level=${level}` : '/api/logs?limit=100';
+                const resp = await fetch(url);
+                const logs = await resp.json();
+                const viewer = document.getElementById('log-viewer');
+                if (logs.length === 0) { viewer.innerHTML = '<div class="log-empty">No log entries yet.</div>'; return; }
+                viewer.innerHTML = logs.map(e => {
+                    const levelClass = `log-${e.level.toLowerCase()}`;
+                    const ts = e.timestamp ? e.timestamp.substring(11, 19) : '';
+                    return `<div class="log-entry ${levelClass}"><span class="log-ts">${ts}</span> <span class="log-lvl">[${e.level}]</span> <span class="log-name">${e.logger}</span>: ${e.message}</div>`;
+                }).join('');
+                viewer.scrollTop = viewer.scrollHeight;
+            } catch (e) { console.error('Logs fetch failed', e); }
+        }
+
+        // ── Submit approval ──────────────────────────────────────────
+        async function submitApproval(event) {
+            event.preventDefault();
+            const url = document.getElementById('submit-url').value;
+            const type = document.getElementById('submit-type').value;
+            const title = document.getElementById('submit-title').value;
+            const postToChat = document.getElementById('submit-post-to-chat').checked;
+            const directToEl = document.getElementById('submit-direct-to');
+            const directTo = directToEl ? directToEl.value : '';
+            const resultDiv = document.getElementById('submit-result');
+            resultDiv.style.display = 'block';
+            resultDiv.className = 'submit-result submit-pending';
+            resultDiv.textContent = 'Submitting...';
+            try {
+                let detectedType = type;
+                if (url.includes('/pullrequest/')) detectedType = 'PR';
+                else if (url.includes('/_build/')) detectedType = 'Build';
+                else if (url.includes('/_release')) detectedType = 'Release';
+                let ado_pr_id = 0, ado_build_id = 0, ado_release_id = 0, ado_repo_id = '';
+                const prMatch = url.match(/pullrequest\/(\d+)/);
+                if (prMatch) ado_pr_id = parseInt(prMatch[1]);
+                const buildMatch = url.match(/buildId=(\d+)/);
+                if (buildMatch) ado_build_id = parseInt(buildMatch[1]);
+                const releaseMatch = url.match(/releaseId=(\d+)/);
+                if (releaseMatch) ado_release_id = parseInt(releaseMatch[1]);
+                const repoMatch = url.match(/_git\/([^\/\?]+)/);
+                if (repoMatch) ado_repo_id = repoMatch[1];
+                const resp = await fetch('/api/approvals', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ type: detectedType, title, url, post_to_chat: postToChat, direct_to: directTo, ado_pr_id, ado_build_id, ado_release_id, ado_repo_id }),
+                });
+                if (resp.ok) {
+                    const data = await resp.json();
+                    const phase = data.phase === 'team_chat' ? '→ Team Approvals chat' : `→ ${data.assigned_to}`;
+                    resultDiv.className = 'submit-result submit-success';
+                    resultDiv.textContent = `Sent ${phase}`;
+                    document.getElementById('submit-form').reset();
+                    setTimeout(() => location.reload(), 1500);
+                } else {
+                    const err = await resp.json();
+                    resultDiv.className = 'submit-result submit-error';
+                    resultDiv.textContent = err.detail || 'Submission failed';
+                }
+            } catch (e) {
+                resultDiv.className = 'submit-result submit-error';
+                resultDiv.textContent = `Error: ${e.message}`;
+            }
+        }
+
+        // ── Presence refresh ─────────────────────────────────────────
+        async function refreshPresence() {
+            const resp = await fetch('/api/approvers/refresh', { method: 'POST' });
+            if (resp.ok) location.reload();
+        }
+
+        // ── Templates ─────────────────────────────────────────────────
+        async function loadTemplates() {
+            try {
+                const resp = await fetch('/api/templates');
+                const templates = await resp.json();
+                const container = document.getElementById('templates-list');
+                if (templates.length === 0) {
+                    container.innerHTML = '<div class="log-empty">No templates found.</div>';
+                    return;
+                }
+                container.innerHTML = templates.map(t => `
+                    <div class="template-card" id="tmpl-${t.key}">
+                        <div class="template-header">
+                            <div>
+                                <strong>${t.label}</strong>
+                                <span class="template-key">${t.key}</span>
+                            </div>
+                            <div class="template-actions">
+                                <button onclick="previewTemplate('${t.key}')" class="btn btn-info btn-sm">Preview</button>
+                                <button onclick="saveTemplate('${t.key}')" class="btn btn-ok btn-sm">Save</button>
+                            </div>
+                        </div>
+                        <p class="template-desc">${t.description}</p>
+                        <textarea class="template-editor" id="editor-${t.key}" rows="6" spellcheck="false">${t.body}</textarea>
+                        <div class="template-preview" id="preview-${t.key}" style="display:none"></div>
+                    </div>
+                `).join('');
+            } catch (e) { console.error('Failed to load templates', e); }
+        }
+
+        async function saveTemplate(key) {
+            const body = document.getElementById('editor-' + key).value;
+            const resp = await fetch('/api/templates/' + key, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ body }),
+            });
+            if (resp.ok) {
+                const card = document.getElementById('tmpl-' + key);
+                card.classList.add('template-saved');
+                setTimeout(() => card.classList.remove('template-saved'), 1500);
+            } else {
+                const err = await resp.json();
+                alert(err.detail || 'Save failed');
+            }
+        }
+
+        async function previewTemplate(key) {
+            const body = document.getElementById('editor-' + key).value;
+            const previewDiv = document.getElementById('preview-' + key);
+            const resp = await fetch('/api/templates/' + key + '/preview', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ body }),
+            });
+            if (resp.ok) {
+                const data = await resp.json();
+                previewDiv.textContent = data.preview;
+                previewDiv.style.display = previewDiv.style.display === 'none' ? 'block' : 'none';
+            }
+        }
+
+        // ── Auth status ───────────────────────────────────────────────
+        async function checkAuth() {
+            try {
+                const resp = await fetch('/api/auth/status');
+                const data = await resp.json();
+                const banner = document.getElementById('auth-banner');
+                banner.style.display = data.graph_token_available ? 'none' : 'block';
+            } catch (e) { /* ignore */ }
+        }
+
+        // Auto-refresh
+        checkAuth();
+        refreshMetrics();
+        refreshLogs();
+        loadTemplates();
+        setInterval(checkAuth, 30000);
+        setInterval(refreshMetrics, 10000);
+        setInterval(refreshLogs, 10000);
+    </script>
+</body>
+</html>

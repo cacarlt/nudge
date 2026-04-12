@@ -1,0 +1,64 @@
+# Nudge Configuration
+
+ado:
+  organization: "your-org"
+  project: "your-project"
+  # PAT is loaded from ADO_PAT environment variable
+
+round_robin:
+  timeout_minutes: 60            # Minutes before escalating to next approver
+  poll_interval_seconds: 120     # How often to poll ADO for approval status
+  escalation_check_seconds: 60   # How often to check if escalation is needed
+
+dashboard:
+  host: "0.0.0.0"
+  port: 51032
+
+notifications:
+  enabled: true
+  on_approved: true              # Notify when a request gets approved
+  on_escalation: true            # Notify when escalating to next IC
+  on_timeout: true               # Notify when all approvers exhausted
+
+teams:
+  enabled: true
+  send_to_approver: true
+  send_status_to_self: true
+  # Hardcoded Teams chat ID for the approval group chat
+  approval_chat_id: ""
+  # Number of follow-up pings in team chat before switching to daily self-reminders
+  max_pings: 4
+
+# Mode: "test" uses test_approvers (yourself), "prod" uses prod_approvers
+mode: "test"
+
+# Test mode — just yourself
+test_approvers:
+  - alias: "yourname"
+    name: "Your Name"
+    email: "yourname@contoso.com"
+
+# Production — ICs under Your Manager
+prod_approvers:
+  - alias: "ic1"
+    name: "IC One"
+    email: "ic1@microsoft.com"
+  - alias: "ic2"
+    name: "IC Two"
+    email: "ic2@microsoft.com"
+  - alias: "ic3"
+    name: "IC Three"
+    email: "ic3@microsoft.com"
+  - alias: "ic4"
+    name: "IC Four"
+    email: "ic4@microsoft.com"
+  - alias: "ic5"
+    name: "IC Five"
+    email: "ic5@microsoft.com"
+  - alias: "ic6"
+    name: "IC Six"
+    email: "ic6@microsoft.com"
+  - alias: "ic7"
+    name: "IC Seven"
+    email: "ic7@microsoft.com"
+

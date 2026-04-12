@@ -1,0 +1,282 @@
+# Grafana Dashboard ConfigMap
+# If your Grafana uses sidecar dashboard provisioning (grafana.sidecar.dashboards.enabled=true),
+# this ConfigMap will be auto-discovered and loaded as a dashboard.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nudge-grafana-dashboard
+  namespace: nudge
+  labels:
+    app.kubernetes.io/name: nudge
+    # This label tells the Grafana sidecar to pick up this dashboard
+    grafana_dashboard: "1"
+data:
+  nudge-dashboard.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 0,
+      "id": null,
+      "links": [],
+      "panels": [
+        {
+          "title": "Approval Requests Created",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+          "targets": [
+            {
+              "expr": "approval_bot_requests_created_total",
+              "legendFormat": "Created",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": { "mode": "thresholds" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "blue", "value": null }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "title": "Requests Approved",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+          "targets": [
+            {
+              "expr": "approval_bot_requests_approved_total",
+              "legendFormat": "Approved",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": { "mode": "thresholds" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "title": "Escalations",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+          "targets": [
+            {
+              "expr": "approval_bot_escalations_total",
+              "legendFormat": "Escalations",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": { "mode": "thresholds" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "yellow", "value": null },
+                  { "color": "red", "value": 10 }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "title": "Exhausted (All ICs tried)",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+          "targets": [
+            {
+              "expr": "approval_bot_requests_exhausted_total",
+              "legendFormat": "Exhausted",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": { "mode": "thresholds" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "red", "value": 1 }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "title": "Teams Messages Sent",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+          "targets": [
+            {
+              "expr": "approval_bot_teams_messages_sent_total",
+              "legendFormat": "Sent",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": { "mode": "thresholds" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "purple", "value": null }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "title": "Avg Approval Time",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+          "targets": [
+            {
+              "expr": "approval_bot_avg_approval_time_seconds / 60",
+              "legendFormat": "Minutes",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "m",
+              "color": { "mode": "thresholds" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 30 },
+                  { "color": "red", "value": 60 }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "title": "Approval Rate Over Time",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+          "targets": [
+            {
+              "expr": "rate(approval_bot_requests_approved_total[5m]) * 60",
+              "legendFormat": "Approvals/min",
+              "refId": "A"
+            },
+            {
+              "expr": "rate(approval_bot_requests_created_total[5m]) * 60",
+              "legendFormat": "Created/min",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "smooth",
+                "fillOpacity": 15,
+                "pointSize": 5,
+                "showPoints": "auto"
+              }
+            }
+          }
+        },
+        {
+          "title": "Escalation Rate",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+          "targets": [
+            {
+              "expr": "rate(approval_bot_escalations_total[5m]) * 60",
+              "legendFormat": "Escalations/min",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 50
+              },
+              "color": { "fixedColor": "orange", "mode": "fixed" }
+            }
+          }
+        },
+        {
+          "title": "ADO Polling",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+          "targets": [
+            {
+              "expr": "rate(approval_bot_ado_polls_total[5m]) * 60",
+              "legendFormat": "Polls/min",
+              "refId": "A"
+            },
+            {
+              "expr": "rate(approval_bot_ado_poll_errors_total[5m]) * 60",
+              "legendFormat": "Errors/min",
+              "refId": "B"
+            }
+          ]
+        },
+        {
+          "title": "Teams Messaging",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+          "targets": [
+            {
+              "expr": "rate(approval_bot_teams_messages_sent_total[5m]) * 60",
+              "legendFormat": "Sent/min",
+              "refId": "A"
+            },
+            {
+              "expr": "rate(approval_bot_teams_messages_failed_total[5m]) * 60",
+              "legendFormat": "Failed/min",
+              "refId": "B"
+            }
+          ]
+        },
+        {
+          "title": "Bot Uptime",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 24, "x": 0, "y": 20 },
+          "targets": [
+            {
+              "expr": "approval_bot_uptime_seconds / 3600",
+              "legendFormat": "Hours",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "h",
+              "color": { "mode": "thresholds" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "schemaVersion": 39,
+      "tags": ["nudge", "automation"],
+      "templating": { "list": [] },
+      "time": { "from": "now-6h", "to": "now" },
+      "timepicker": {},
+      "timezone": "utc",
+      "title": "Approval Bot",
+      "uid": "nudge-dashboard"
+    }

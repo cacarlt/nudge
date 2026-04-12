@@ -1,0 +1,110 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nudge
+  namespace: nudge
+  labels:
+    app.kubernetes.io/name: nudge
+    app.kubernetes.io/component: server
+spec:
+  replicas: 1  # Single replica — SQLite is not multi-writer safe
+  strategy:
+    type: Recreate  # No rolling update with SQLite
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nudge
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nudge
+        app.kubernetes.io/component: server
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "51032"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: nudge
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: fix-permissions
+          image: nudge:latest
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "chown -R 1000:1000 /data"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+      containers:
+        - name: nudge
+          image: nudge:latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false  # SQLite needs write to /data
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 51032
+              protocol: TCP
+          env:
+            - name: DB_PATH
+              value: /data/approvals.db
+            - name: CONFIG_PATH
+              value: /config/config.yaml
+            - name: ADO_PAT
+              valueFrom:
+                secretKeyRef:
+                  name: nudge-secrets
+                  key: ado-pat
+            - name: GRAPH_ACCESS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nudge-secrets
+                  key: graph-access-token
+                  optional: true
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /config
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: nudge-data
+        - name: config
+          configMap:
+            name: nudge-config
