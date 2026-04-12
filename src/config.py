@@ -76,6 +76,16 @@ class AppConfig:
         return self.test_approvers if self.mode == "test" else self.prod_approvers
 
 
+def _parse_approvers_from_env(env_val: str) -> List[Approver]:
+    """Parse approvers from env var format: 'alias:Name:email,alias:Name:email'"""
+    approvers = []
+    for entry in env_val.split(","):
+        parts = entry.strip().split(":")
+        if len(parts) >= 3:
+            approvers.append(Approver(alias=parts[0], name=parts[1], email=parts[2]))
+    return approvers
+
+
 def load_config(path: str | None = None) -> AppConfig:
     """Load configuration from YAML file and environment variables."""
     config_path = Path(path or CONFIG_PATH)
@@ -125,11 +135,11 @@ def load_config(path: str | None = None) -> AppConfig:
         enabled=teams_raw.get("enabled", True),
         send_to_approver=teams_raw.get("send_to_approver", True),
         send_status_to_self=teams_raw.get("send_status_to_self", True),
-        approval_chat_id=teams_raw.get("approval_chat_id", ""),
+        approval_chat_id=os.getenv("APPROVAL_CHAT_ID", teams_raw.get("approval_chat_id", "")),
         max_pings=teams_raw.get("max_pings", 4),
     )
 
-    mode = raw.get("mode", "test")
+    mode = os.getenv("NUDGE_MODE", raw.get("mode", "test"))
 
     def _parse_approvers(raw_list: list) -> List[Approver]:
         return [
@@ -141,8 +151,20 @@ def load_config(path: str | None = None) -> AppConfig:
             for a in (raw_list or [])
         ]
 
-    test_approvers = _parse_approvers(raw.get("test_approvers", []))
-    prod_approvers = _parse_approvers(raw.get("prod_approvers", []))
+    # Test approvers from env (comma-separated: "alias:name:email,alias:name:email")
+    # or fall back to YAML
+    test_approvers_env = os.getenv("TEST_APPROVERS", "")
+    if test_approvers_env:
+        test_approvers = _parse_approvers_from_env(test_approvers_env)
+    else:
+        test_approvers = _parse_approvers(raw.get("test_approvers", []))
+
+    # Prod approvers from env or YAML
+    prod_approvers_env = os.getenv("PROD_APPROVERS", "")
+    if prod_approvers_env:
+        prod_approvers = _parse_approvers_from_env(prod_approvers_env)
+    else:
+        prod_approvers = _parse_approvers(raw.get("prod_approvers", []))
 
     # Backwards compat: old "approvers" key treated as prod
     if not prod_approvers and raw.get("approvers"):
