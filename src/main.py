@@ -15,6 +15,9 @@ from .database import Database
 from .metrics import setup_structured_logging
 from .scheduler import ApprovalScheduler
 from .teams_client import TeamsClient
+from .ado_client import AdoClient
+from .approval_monitor import ApprovalMonitor
+from .jit_client import StubJitClient
 
 setup_structured_logging(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -98,8 +101,22 @@ def main() -> None:
     # Initialize dashboard
     init_dashboard(db, config=config, teams=teams)
 
+    # Set up approval monitor (ADO polling for approvals + PR comments)
+    monitor = None
+    if config.ado.pat and config.ado.organization:
+        ado_client = AdoClient(
+            organization=config.ado.organization,
+            project=config.ado.project,
+            pat=config.ado.pat,
+        )
+        jit_client = StubJitClient()
+        monitor = ApprovalMonitor(db=db, ado_client=ado_client, jit_client=jit_client)
+        logger.info("[startup] Approval monitor enabled (ADO polling)")
+    else:
+        logger.info("[startup] Approval monitor disabled (no ADO PAT or org configured)")
+
     # Start scheduler
-    scheduler = ApprovalScheduler(config=config, db=db, teams=teams)
+    scheduler = ApprovalScheduler(config=config, db=db, teams=teams, monitor=monitor)
     scheduler.start()
     logger.info(
         f"Scheduler: ping check every {config.round_robin.escalation_check_seconds}s, "

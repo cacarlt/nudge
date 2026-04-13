@@ -62,6 +62,24 @@ class AdoClient:
 
     # ── Builds ─────────────────────────────────────────────────────────
 
+    def get_pr_comment_count(self, repo_id: str, pr_id: int) -> int:
+        """Return the total number of comment threads on a PR."""
+        try:
+            url = f"{self.base_url}/git/repositories/{repo_id}/pullrequests/{pr_id}/threads"
+            data = self._get(url)
+            # Count only human-authored threads (skip system/status threads)
+            count = 0
+            for thread in data.get("value", []):
+                props = thread.get("properties", {})
+                # System-generated threads have CodeReviewThreadType
+                if props and props.get("CodeReviewThreadType"):
+                    continue
+                count += 1
+            return count
+        except Exception as e:
+            logger.error(f"Error fetching PR #{pr_id} comment count: {e}")
+            return 0
+
     def check_build_approval(self, build_id: int) -> AdoApprovalStatus:
         """Check if a build approval gate has been completed."""
         try:

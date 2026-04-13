@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS approval_requests (
     ado_build_id INTEGER DEFAULT 0,
     ado_release_id INTEGER DEFAULT 0,
     ado_release_env_id INTEGER DEFAULT 0,
+    last_comment_count INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -122,6 +123,16 @@ _DEFAULT_TEMPLATES = {
         ),
         "description": "Sent to yourself when a request is approved. Variables: {request_title}, {approved_by}, {request_url}",
     },
+    "pr_new_comments": {
+        "label": "New PR Comments (self)",
+        "body": (
+            "New comments on your PR:\n\n"
+            "Title: {request_title}\n"
+            "Link: {request_url}\n"
+            "{new_count} new comment(s)"
+        ),
+        "description": "Sent to yourself when new comments appear on a tracked PR. Variables: {request_title}, {request_url}, {new_count}",
+    },
 }
 
 
@@ -157,9 +168,14 @@ class Database:
             ("chat_message_id", "''"),
             ("last_pinged_at", "NULL"),
             ("last_reminder_at", "NULL"),
+            ("last_comment_count", "0"),
         ]:
             try:
-                self.conn.execute(f"ALTER TABLE approval_requests ADD COLUMN {col} {'INTEGER NOT NULL DEFAULT ' + default if col == 'ping_count' else 'TEXT DEFAULT ' + default}")
+                if col in ("ping_count", "last_comment_count"):
+                    col_type = f"INTEGER NOT NULL DEFAULT {default}"
+                else:
+                    col_type = f"TEXT DEFAULT {default}"
+                self.conn.execute(f"ALTER TABLE approval_requests ADD COLUMN {col} {col_type}")
             except Exception:
                 pass  # Column already exists
 
@@ -298,6 +314,13 @@ class Database:
             "SELECT 1 FROM approval_requests WHERE id = ?", (request_id,)
         ).fetchone() is not None
 
+    def update_comment_count(self, request_id: str, count: int) -> None:
+        self.conn.execute(
+            "UPDATE approval_requests SET last_comment_count = ?, updated_at = ? WHERE id = ?",
+            (count, _now_iso(), request_id),
+        )
+        self.conn.commit()
+
     def update_approver_index(self, request_id: str, index: int) -> None:
         self.conn.execute(
             "UPDATE approval_requests SET current_approver_index = ?, updated_at = ? WHERE id = ?",
@@ -323,6 +346,7 @@ class Database:
             ado_build_id=row["ado_build_id"],
             ado_release_id=row["ado_release_id"],
             ado_release_env_id=row["ado_release_env_id"],
+            last_comment_count=row["last_comment_count"] if "last_comment_count" in row.keys() else 0,
             created_at=_parse_dt(row["created_at"]),
             updated_at=_parse_dt(row["updated_at"]),
         )

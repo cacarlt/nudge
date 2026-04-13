@@ -95,6 +95,50 @@ class TestApprovalMonitor(unittest.TestCase):
         approved = self.monitor.check_all_active()
         self.assertEqual(len(approved), 0)
 
+    def test_poll_detects_new_pr_comments(self):
+        """poll() detects new PR comments and updates comment count."""
+        req = self._make_request(ApprovalType.PR)
+        self.ado.check_pr_approval.return_value = AdoApprovalStatus(is_approved=False)
+        self.ado.get_pr_comment_count.return_value = 3
+
+        result = self.monitor.poll()
+        self.assertEqual(len(result.newly_approved), 0)
+        self.assertEqual(len(result.new_comments), 1)
+        self.assertEqual(result.new_comments[0][0].id, req.id)
+        self.assertEqual(result.new_comments[0][1], 3)
+
+        # Comment count should be saved
+        updated = self.db.get_request(req.id)
+        self.assertEqual(updated.last_comment_count, 3)
+
+    def test_poll_no_new_comments(self):
+        """poll() returns empty when comment count hasn't changed."""
+        req = self._make_request(ApprovalType.PR)
+        self.ado.check_pr_approval.return_value = AdoApprovalStatus(is_approved=False)
+        self.ado.get_pr_comment_count.return_value = 0
+
+        result = self.monitor.poll()
+        self.assertEqual(len(result.new_comments), 0)
+
+    def test_poll_skips_comments_on_non_pr(self):
+        """poll() only checks comments on PR type requests."""
+        self._make_request(ApprovalType.BUILD)
+        self.ado.check_build_approval.return_value = AdoApprovalStatus(is_approved=False)
+
+        result = self.monitor.poll()
+        self.assertEqual(len(result.new_comments), 0)
+        self.ado.get_pr_comment_count.assert_not_called()
+
+    def test_poll_skips_comments_when_just_approved(self):
+        """poll() doesn't check comments if the PR was just approved."""
+        req = self._make_request(ApprovalType.PR)
+        self.ado.check_pr_approval.return_value = AdoApprovalStatus(is_approved=True, approved_by="alice")
+
+        result = self.monitor.poll()
+        self.assertEqual(len(result.newly_approved), 1)
+        self.assertEqual(len(result.new_comments), 0)
+        self.ado.get_pr_comment_count.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

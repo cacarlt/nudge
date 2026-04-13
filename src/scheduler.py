@@ -16,8 +16,11 @@ from typing import TYPE_CHECKING
 from apscheduler.schedulers.background import BackgroundScheduler
 
 if TYPE_CHECKING:
+    from .ado_client import AdoClient
+    from .approval_monitor import ApprovalMonitor
     from .config import AppConfig
     from .database import Database
+    from .jit_client import BaseJitClient
     from .teams_client import TeamsClient
 
 logger = logging.getLogger(__name__)
@@ -29,10 +32,12 @@ class ApprovalScheduler:
         config: "AppConfig",
         db: "Database",
         teams: "TeamsClient | None" = None,
+        monitor: "ApprovalMonitor | None" = None,
     ):
         self.config = config
         self.db = db
         self.teams = teams
+        self.monitor = monitor
         self.scheduler = BackgroundScheduler()
 
     def start(self) -> None:
@@ -55,6 +60,16 @@ class ApprovalScheduler:
             id="daily_reminders",
             name="Daily reminder check",
         )
+
+        # Approval monitor — polls ADO for approvals and new PR comments
+        if self.monitor:
+            self.scheduler.add_job(
+                self._check_approvals,
+                "interval",
+                seconds=rr.poll_interval_seconds,
+                id="check_approvals",
+                name="Check ADO approvals & PR comments",
+            )
 
         self.scheduler.start()
         logger.info(
@@ -158,3 +173,49 @@ class ApprovalScheduler:
             request_url=req.source_url,
         )
         self.teams.send_self_note(message)
+
+    def _check_approvals(self) -> None:
+        """Poll ADO for auto-approvals and new PR comments, then notify."""
+        if not self.monitor:
+            return
+        try:
+            result = self.monitor.poll()
+
+            for req in result.newly_approved:
+                self._notify_auto_approved(req)
+
+            for req, new_count in result.new_comments:
+                self._notify_new_comments(req, new_count)
+
+        except Exception as e:
+            logger.error(f"Error in check_approvals: {e}")
+
+    def _notify_auto_approved(self, req) -> None:
+        if not self.teams:
+            return
+        # Fetch the approval details from the ADO result
+        approved_by = "ADO"
+        if req.approval_type.value == "PR" and req.ado_repo_id and req.ado_pr_id:
+            result = self.monitor.ado.check_pr_approval(req.ado_repo_id, req.ado_pr_id)
+            if result.approved_by:
+                approved_by = result.approved_by
+        message = self.db.render_template(
+            "approval_complete",
+            request_title=req.title,
+            approved_by=approved_by,
+            request_url=req.source_url,
+        )
+        self.teams.send_self_note(message)
+        logger.info(f"Notification sent: '{req.title}' approved by {approved_by}")
+
+    def _notify_new_comments(self, req, new_count: int) -> None:
+        if not self.teams:
+            return
+        message = self.db.render_template(
+            "pr_new_comments",
+            request_title=req.title,
+            request_url=req.source_url,
+            new_count=str(new_count),
+        )
+        self.teams.send_self_note(message)
+        logger.info(f"Notification sent: {new_count} new comment(s) on '{req.title}'")

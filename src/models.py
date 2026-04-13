@@ -53,6 +53,7 @@ class ApprovalRequest:
     ado_build_id: int = 0
     ado_release_id: int = 0
     ado_release_env_id: int = 0
+    last_comment_count: int = 0
 
 
 @dataclass
