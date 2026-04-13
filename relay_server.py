@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import time
 
@@ -46,10 +47,15 @@ def _run_copilot_prompt(prompt: str) -> dict:
 
 
 def _write_message_file(content: str) -> str:
-    """Write message to a temp file with HTML line breaks for Teams rendering."""
+    """Write message to a temp file with HTML line breaks and clickable links for Teams rendering."""
     import tempfile
-    # Convert plain text newlines to HTML <br> tags — Teams renders HTML
-    html_content = content.replace("\n", "<br>")
+    # Convert bare URLs to clickable <a> tags, then newlines to <br>
+    html_content = re.sub(
+        r'(?<!["\'>=/])(https?://[^\s<>\"\']+)',
+        r'<a href="\1">\1</a>',
+        content,
+    )
+    html_content = html_content.replace("\n", "<br>")
     fd, path = tempfile.mkstemp(suffix=".html", prefix="approval-msg-")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(html_content)

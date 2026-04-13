@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -144,6 +145,14 @@ def _parse_dt(s: Optional[str]) -> Optional[datetime]:
     if not s:
         return None
     return datetime.fromisoformat(s)
+
+
+_URL_RE = re.compile(r'(?<!["\'>=/])(https?://[^\s<>\"\']+)')
+
+
+def _linkify_urls(text: str) -> str:
+    """Convert bare URLs into clickable <a> tags."""
+    return _URL_RE.sub(r'<a href="\1">\1</a>', text)
 
 
 class Database:
@@ -502,7 +511,7 @@ class Database:
         return self.get_template(key)
 
     def render_template(self, key: str, **kwargs: str) -> str:
-        """Render a template with variable substitution."""
+        """Render a template with variable substitution and HTML linkification."""
         tmpl = self.get_template(key)
         if not tmpl:
             fallback = _DEFAULT_TEMPLATES.get(key, {})
@@ -511,4 +520,5 @@ class Database:
             body = tmpl["body"]
         for var, val in kwargs.items():
             body = body.replace(f"{{{var}}}", val)
+        body = _linkify_urls(body)
         return body

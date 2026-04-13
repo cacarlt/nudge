@@ -58,12 +58,14 @@ class TeamsClient:
 
     # ── Send DM to a specific user ────────────────────────────────────
 
-    def send_dm(self, user_email: str, message: str, html: bool = False) -> TeamsSendResult:
+    def send_dm(self, user_email: str, message: str, html: bool = True) -> TeamsSendResult:
         """
         Send a 1:1 Teams message to a user by their email (UPN).
         Uses relay server if Graph permissions are unavailable.
         NEVER sends email — Teams DM only.
         """
+        if html:
+            message = message.replace("\n", "<br>")
         if self.use_relay:
             return self._relay_send_message(user_email, message)
 
@@ -102,11 +104,12 @@ class TeamsClient:
         if self.use_relay:
             return self._relay_send_self(message)
 
+        html_message = message.replace("\n", "<br>")
         try:
             resp = httpx.post(
                 f"{self.GRAPH_BASE}/chats/48:notes/messages",
                 headers=self._headers,
-                json={"body": {"contentType": "text", "content": message}},
+                json={"body": {"contentType": "html", "content": html_message}},
                 timeout=30,
             )
             resp.raise_for_status()

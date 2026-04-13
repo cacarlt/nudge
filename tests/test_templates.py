@@ -62,6 +62,8 @@ class TestMessageTemplates(unittest.TestCase):
         self.assertIn("Fix bug", rendered)
         self.assertIn("https://example.com", rendered)
         self.assertNotIn("{request_type}", rendered)
+        # URL should be wrapped in <a> tags
+        self.assertIn('<a href="https://example.com">', rendered)
 
     def test_render_with_custom_template(self):
         self.db.update_template("team_chat_initial", "Check {request_url} for {request_title}")
@@ -70,7 +72,7 @@ class TestMessageTemplates(unittest.TestCase):
             request_url="https://ado.com/pr/1",
             request_title="My PR",
         )
-        self.assertEqual(rendered, "Check https://ado.com/pr/1 for My PR")
+        self.assertEqual(rendered, 'Check <a href="https://ado.com/pr/1">https://ado.com/pr/1</a> for My PR')
 
     def test_render_missing_vars_left_as_placeholders(self):
         rendered = self.db.render_template("team_chat_initial", request_type="PR")
@@ -98,6 +100,41 @@ class TestMessageTemplates(unittest.TestCase):
             db.close()
         finally:
             os.unlink(path)
+
+    def test_render_linkifies_https_url(self):
+        self.db.update_template("team_chat_initial", "Link: {request_url}")
+        rendered = self.db.render_template(
+            "team_chat_initial",
+            request_url="https://dev.azure.com/org/project/_git/repo/pullrequest/123",
+        )
+        self.assertEqual(
+            rendered,
+            'Link: <a href="https://dev.azure.com/org/project/_git/repo/pullrequest/123">'
+            "https://dev.azure.com/org/project/_git/repo/pullrequest/123</a>",
+        )
+
+    def test_render_linkifies_http_url(self):
+        self.db.update_template("team_chat_initial", "See {request_url}")
+        rendered = self.db.render_template(
+            "team_chat_initial",
+            request_url="http://localhost:51032/health",
+        )
+        self.assertIn('<a href="http://localhost:51032/health">', rendered)
+
+    def test_render_no_double_linkify(self):
+        """If someone puts an <a> tag in the template, don't double-wrap."""
+        self.db.update_template(
+            "team_chat_initial",
+            '<a href="https://example.com">click</a>',
+        )
+        rendered = self.db.render_template("team_chat_initial")
+        # Should not nest <a> tags
+        self.assertEqual(rendered.count("<a "), 1)
+
+    def test_render_text_without_urls_unchanged(self):
+        self.db.update_template("team_chat_initial", "No links here")
+        rendered = self.db.render_template("team_chat_initial")
+        self.assertEqual(rendered, "No links here")
 
 
 if __name__ == "__main__":
