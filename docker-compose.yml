@@ -15,6 +15,14 @@ services:
       - DB_PATH=/data/approvals.db
       - CONFIG_PATH=/app/config.yaml
       - AZURE_CONFIG_DIR=/home/appuser/.azure
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.nudge.rule=Host(`nudge.localhost`)"
+      - "traefik.http.routers.nudge.entrypoints=web"
+      - "traefik.http.services.nudge.loadbalancer.server.port=51032"
+    networks:
+      - default
+      - traefik-proxy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:51032/health', timeout=5).raise_for_status()"]
@@ -31,4 +39,8 @@ services:
     container_name: nudge-tests
     profiles:
       - test
+
+networks:
+  traefik-proxy:
+    external: true
 
