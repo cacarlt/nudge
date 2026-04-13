@@ -249,6 +249,7 @@ td a:hover { text-decoration: underline; }
 .actions {
     display: flex;
     gap: 0.4rem;
+    flex-wrap: wrap;
 }
 
 .btn {

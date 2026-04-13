@@ -118,9 +118,4 @@ async def get_pending():
 
 
 if __name__ == "__main__":
-    config = _find_mcp_config()
-    if config:
-        logger.info(f"Teams MCP config: {config}")
-    else:
-        logger.warning("No Teams MCP config found yet — start VS Code with Copilot")
     uvicorn.run(app, host="0.0.0.0", port=51033, log_level="info")

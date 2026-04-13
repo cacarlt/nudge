@@ -60,7 +60,7 @@ class TestApprovalMonitor(unittest.TestCase):
         updated = self.db.get_request(req.id)
         self.assertEqual(updated.status, RequestStatus.APPROVED)
 
-    def test_no_false_positive(self):
+    def test_pr_not_yet_approved(self):
         self._make_request(ApprovalType.PR)
         self.ado.check_pr_approval.return_value = AdoApprovalStatus(is_approved=False)
 
@@ -81,10 +81,11 @@ class TestApprovalMonitor(unittest.TestCase):
         approved = self.monitor.check_all_active()
         self.assertEqual(len(approved), 1)
 
-    def test_jit_not_approved(self):
-        req = self._make_request(ApprovalType.JIT)
+    def test_jit_not_auto_detected(self):
+        """JIT has no linkable URL — user marks done manually, never auto-detected."""
+        self._make_request(ApprovalType.JIT)
         approved = self.monitor.check_all_active()
-        self.assertEqual(len(approved), 0)  # Stub always returns not approved
+        self.assertEqual(len(approved), 0)
 
     def test_skips_non_active_requests(self):
         req = self._make_request(ApprovalType.PR)

@@ -53,7 +53,11 @@ class ApprovalMonitor:
         return newly_approved
 
     def _check_single(self, request: ApprovalRequest) -> bool:
-        """Check a single request against its source API."""
+        """Check a single request against its source API.
+
+        PR/Build/Release are auto-detected via the ADO API.
+        JIT requests have no linkable URL, so users mark those done manually.
+        """
         try:
             if request.approval_type == ApprovalType.PR:
                 result = self.ado.check_pr_approval(request.ado_repo_id, request.ado_pr_id)
@@ -69,13 +73,8 @@ class ApprovalMonitor:
                 )
                 return result.is_approved
 
-            elif request.approval_type == ApprovalType.JIT:
-                result = self.jit.check_approval(request.id)
-                return result.is_approved
-
-            else:
-                logger.warning(f"Unknown approval type: {request.approval_type}")
-                return False
+            # JIT — no API to poll; user marks done via dashboard
+            return False
 
         except Exception as e:
             logger.error(f"Error checking {request.approval_type} request {request.id}: {e}")

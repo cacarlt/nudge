@@ -7,7 +7,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -274,7 +274,7 @@ async def update_approval(request_id: str, request: Request):
 
 
 @app.post("/api/approvals")
-async def create_approval(request: Request):
+async def create_approval(request: Request, background_tasks: BackgroundTasks):
     """Add a new approval request to track."""
     if not _db:
         raise HTTPException(500, "Not initialized")
@@ -306,36 +306,37 @@ async def create_approval(request: Request):
     chat_id = _config.teams.approval_chat_id if _config else ""
     is_test_mode = _config.mode == "test" if _config else False
 
-    if post_to_chat and chat_id and _teams:
-        message = _db.render_template(
-            "team_chat_initial",
-            request_type=req.approval_type.value,
-            request_title=req.title,
-            request_url=req.source_url,
-        )
-        if is_test_mode:
-            # Test mode: send to self-notes instead of actual chat
-            _teams.send_self_note(f"[TEST] Team chat post:\n{message}")
-        else:
-            result = _teams.send_dm(chat_id, message)
-            if hasattr(result, "message_id") and result.message_id:
-                _db.set_chat_message_id(req.id, result.message_id)
+    def _send_teams_messages():
+        """Send Teams messages in the background so the API responds immediately."""
+        if post_to_chat and chat_id and _teams:
+            message = _db.render_template(
+                "team_chat_initial",
+                request_type=req.approval_type.value,
+                request_title=req.title,
+                request_url=req.source_url,
+            )
+            if is_test_mode:
+                _teams.send_self_note(f"[TEST] Team chat post:\n{message}")
+            else:
+                result = _teams.send_dm(chat_id, message)
+                if hasattr(result, "message_id") and result.message_id:
+                    _db.set_chat_message_id(req.id, result.message_id)
 
-    # Optionally DM a specific IC directly
-    if direct_to and _teams:
-        dm_message = _db.render_template(
-            "team_chat_initial",
-            request_type=req.approval_type.value,
-            request_title=req.title,
-            request_url=req.source_url,
-        )
-        if is_test_mode:
-            # Test mode: send to self-notes instead of actual IC
-            _teams.send_self_note(f"[TEST] DM to {direct_to}:\n{dm_message}")
-            _db._log_audit(req.id, "direct_dm_sent", f"[TEST] DM sent to self (simulating {direct_to})")
-        else:
-            _teams.send_dm(direct_to, dm_message)
-            _db._log_audit(req.id, "direct_dm_sent", f"DM sent to {direct_to}")
+        if direct_to and _teams:
+            dm_message = _db.render_template(
+                "team_chat_initial",
+                request_type=req.approval_type.value,
+                request_title=req.title,
+                request_url=req.source_url,
+            )
+            if is_test_mode:
+                _teams.send_self_note(f"[TEST] DM to {direct_to}:\n{dm_message}")
+                _db._log_audit(req.id, "direct_dm_sent", f"[TEST] DM sent to self (simulating {direct_to})")
+            else:
+                _teams.send_dm(direct_to, dm_message)
+                _db._log_audit(req.id, "direct_dm_sent", f"DM sent to {direct_to}")
+
+    background_tasks.add_task(_send_teams_messages)
 
     return {
         "id": req.id,
@@ -361,7 +362,19 @@ async def health_check():
 
 @app.get("/api/auth/status")
 async def auth_status():
-    """Check if az CLI is logged in and tokens are available."""
+    """Check if authentication is available (PAT or az CLI)."""
+    ado_pat = bool(os.environ.get("ADO_PAT", "").strip())
+
+    # If ADO PAT is set, that's sufficient for core functionality
+    if ado_pat:
+        return {
+            "az_logged_in": True,
+            "user": "PAT",
+            "graph_token_available": True,
+            "ado_pat": True,
+            "error": "",
+        }
+
     from ..token_provider import check_az_login_status, get_graph_token_provider
     az = check_az_login_status()
     graph = get_graph_token_provider()
@@ -369,6 +382,7 @@ async def auth_status():
         "az_logged_in": az.get("logged_in", False),
         "user": az.get("user", ""),
         "graph_token_available": graph.is_authenticated,
+        "ado_pat": False,
         "error": az.get("error", ""),
     }
 
