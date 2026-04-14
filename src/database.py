@@ -72,6 +72,11 @@ CREATE TABLE IF NOT EXISTS message_templates (
     description TEXT DEFAULT '',
     updated_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_approval_requests_status ON approval_requests(status);
+CREATE INDEX IF NOT EXISTS idx_approval_requests_updated_at ON approval_requests(updated_at);
+CREATE INDEX IF NOT EXISTS idx_assignments_request_status ON assignments(request_id, status);
+CREATE INDEX IF NOT EXISTS idx_audit_log_request_id ON audit_log(request_id);
 """
 
 _DEFAULT_TEMPLATES = {
@@ -322,6 +327,30 @@ class Database:
         return self.conn.execute(
             "SELECT 1 FROM approval_requests WHERE id = ?", (request_id,)
         ).fetchone() is not None
+
+    def bulk_delete_by_status(self, statuses: list[str], older_than_days: int = 30) -> int:
+        """Delete requests with given statuses older than N days. Returns count deleted."""
+        from datetime import timedelta
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=older_than_days)).isoformat()
+        placeholders = ",".join("?" for _ in statuses)
+        params = statuses + [cutoff]
+        # Delete related records first
+        self.conn.execute(
+            f"DELETE FROM assignments WHERE request_id IN "
+            f"(SELECT id FROM approval_requests WHERE status IN ({placeholders}) AND updated_at < ?)",
+            params,
+        )
+        self.conn.execute(
+            f"DELETE FROM audit_log WHERE request_id IN "
+            f"(SELECT id FROM approval_requests WHERE status IN ({placeholders}) AND updated_at < ?)",
+            params,
+        )
+        cursor = self.conn.execute(
+            f"DELETE FROM approval_requests WHERE status IN ({placeholders}) AND updated_at < ?",
+            params,
+        )
+        self.conn.commit()
+        return cursor.rowcount
 
     def update_comment_count(self, request_id: str, count: int) -> None:
         self.conn.execute(

@@ -246,6 +246,26 @@ async def delete_approval(request_id: str):
     return {"deleted": True, "id": request_id}
 
 
+@app.post("/api/approvals/bulk/cleanup")
+async def bulk_cleanup(request: Request):
+    """Delete old approved/stopped requests to prevent database bloat."""
+    if not _db:
+        raise HTTPException(500, "Not initialized")
+
+    body = await request.json()
+    days = body.get("older_than_days", 30)
+
+    if not isinstance(days, int) or days < 7:
+        raise HTTPException(400, "older_than_days must be an integer >= 7")
+
+    from ..models import RequestStatus
+    deleted = _db.bulk_delete_by_status(
+        [RequestStatus.APPROVED.value, RequestStatus.STOPPED.value],
+        older_than_days=days,
+    )
+    return {"deleted": deleted, "older_than_days": days}
+
+
 @app.patch("/api/approvals/{request_id}")
 async def update_approval(request_id: str, request: Request):
     """Update editable fields (title, source_url) on an existing approval."""
@@ -450,6 +470,8 @@ async def metrics_json():
         "teams_messages_failed": snap.teams_messages_failed,
         "ado_polls_total": snap.ado_polls_total,
         "ado_poll_errors": snap.ado_poll_errors,
+        "pings_sent": snap.pings_sent,
+        "daily_reminders_sent": snap.daily_reminders_sent,
         "avg_approval_time_seconds": round(snap.avg_approval_time_seconds, 1),
         "uptime_seconds": round(snap.uptime_seconds, 1),
     }

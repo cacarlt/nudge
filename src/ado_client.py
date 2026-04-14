@@ -32,9 +32,25 @@ class AdoClient:
     def _get(self, url: str, params: dict | None = None) -> dict:
         params = params or {}
         params.setdefault("api-version", "7.1")
-        resp = httpx.get(url, auth=self._auth, params=params, timeout=30)
-        resp.raise_for_status()
-        return resp.json()
+        try:
+            resp = httpx.get(url, auth=self._auth, params=params, timeout=30)
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.HTTPStatusError as e:
+            status = e.response.status_code
+            if status == 404:
+                logger.warning(f"ADO resource not found (404): {url}")
+            elif status >= 500:
+                logger.error(f"ADO server error ({status}): {url}")
+            else:
+                logger.error(f"ADO API error ({status}): {url}")
+            raise
+        except httpx.TimeoutException:
+            logger.error(f"ADO API timeout: {url}")
+            raise
+        except httpx.ConnectError:
+            logger.error(f"ADO connection error: {url}")
+            raise
 
     # ── Pull Requests ──────────────────────────────────────────────────
 

@@ -100,6 +100,8 @@ class MetricsSnapshot:
     teams_messages_failed: int = 0
     ado_polls_total: int = 0
     ado_poll_errors: int = 0
+    pings_sent: int = 0
+    daily_reminders_sent: int = 0
     avg_approval_time_seconds: float = 0.0
     uptime_seconds: float = 0.0
 
@@ -121,6 +123,8 @@ class Metrics:
             "teams_messages_failed": 0,
             "ado_polls_total": 0,
             "ado_poll_errors": 0,
+            "pings_sent": 0,
+            "daily_reminders_sent": 0,
         }
         self._approval_times: List[float] = []
 
@@ -153,6 +157,8 @@ class Metrics:
                 teams_messages_failed=self._counters["teams_messages_failed"],
                 ado_polls_total=self._counters["ado_polls_total"],
                 ado_poll_errors=self._counters["ado_poll_errors"],
+                pings_sent=self._counters["pings_sent"],
+                daily_reminders_sent=self._counters["daily_reminders_sent"],
                 avg_approval_time_seconds=avg_time,
                 uptime_seconds=time.monotonic() - self._start_time,
             )
@@ -196,6 +202,14 @@ class Metrics:
             "# HELP approval_bot_ado_poll_errors_total ADO API poll errors",
             "# TYPE approval_bot_ado_poll_errors_total counter",
             f"approval_bot_ado_poll_errors_total {s.ado_poll_errors}",
+            "",
+            "# HELP approval_bot_pings_sent_total Follow-up pings sent to approval chat",
+            "# TYPE approval_bot_pings_sent_total counter",
+            f"approval_bot_pings_sent_total {s.pings_sent}",
+            "",
+            "# HELP approval_bot_daily_reminders_sent_total Daily self-reminders sent",
+            "# TYPE approval_bot_daily_reminders_sent_total counter",
+            f"approval_bot_daily_reminders_sent_total {s.daily_reminders_sent}",
             "",
             "# HELP approval_bot_avg_approval_time_seconds Average time to approval",
             "# TYPE approval_bot_avg_approval_time_seconds gauge",

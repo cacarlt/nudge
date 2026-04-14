@@ -532,3 +532,72 @@ class TestDashboardE2E(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBulkCleanupE2E(unittest.TestCase):
+    """Tests for the bulk cleanup endpoint."""
+
+    def setUp(self):
+        self.db = Database(":memory:")
+        self.db.connect()
+        self.config = _FakeConfig()
+        init_dashboard(self.db, config=self.config)
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_bulk_cleanup_deletes_old_approved(self):
+        """Bulk cleanup removes approved requests older than N days."""
+        from datetime import datetime, timedelta, timezone
+        from src.models import ApprovalRequest, ApprovalType, RequestStatus
+
+        # Create and approve a request, then backdate it
+        req = self.db.create_request(ApprovalRequest(
+            id="", approval_type=ApprovalType.PR,
+            source_url="https://example.com/pr/old",
+            title="Old approved PR",
+        ))
+        self.db.update_request_status(req.id, RequestStatus.APPROVED)
+        old_date = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
+        self.db.conn.execute(
+            "UPDATE approval_requests SET updated_at = ? WHERE id = ?",
+            (old_date, req.id),
+        )
+        self.db.conn.commit()
+
+        resp = self.client.post("/api/approvals/bulk/cleanup", json={"older_than_days": 7})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["deleted"], 1)
+
+        # Verify it's gone
+        self.assertIsNone(self.db.get_request(req.id))
+
+    def test_bulk_cleanup_rejects_low_days(self):
+        """Safety limit: cannot delete requests newer than 7 days."""
+        resp = self.client.post("/api/approvals/bulk/cleanup", json={"older_than_days": 3})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_bulk_cleanup_skips_active_requests(self):
+        """Active (pinging/pending) requests are never deleted by bulk cleanup."""
+        from src.models import ApprovalRequest, ApprovalType
+        from datetime import datetime, timedelta, timezone
+
+        req = self.db.create_request(ApprovalRequest(
+            id="", approval_type=ApprovalType.PR,
+            source_url="https://example.com/pr/active",
+            title="Active PR",
+        ))
+        old_date = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
+        self.db.conn.execute(
+            "UPDATE approval_requests SET updated_at = ? WHERE id = ?",
+            (old_date, req.id),
+        )
+        self.db.conn.commit()
+
+        resp = self.client.post("/api/approvals/bulk/cleanup", json={"older_than_days": 7})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["deleted"], 0)
+
+        # Verify it still exists
+        self.assertIsNotNone(self.db.get_request(req.id))

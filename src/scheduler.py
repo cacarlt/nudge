@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from .jit_client import BaseJitClient
     from .teams_client import TeamsClient
 
+from .metrics import metrics as _metrics
+
 logger = logging.getLogger(__name__)
 
 
@@ -107,12 +109,13 @@ class ApprovalScheduler:
                     # All pings exhausted → notify self, switch to daily reminders
                     self.db.update_request_status(req.id, RequestStatus.NEEDS_ROUND_ROBIN)
                     self._notify_self_needs_round_robin(req)
-                    logger.info(f"All {max_pings} pings exhausted for '{req.title}' — needs round-robin")
+                    logger.info(f"[{req.id[:8]}] All {max_pings} pings exhausted for '{req.title}' — needs round-robin")
                 else:
                     # Send follow-up ping in team chat
                     new_count = self.db.increment_ping(req.id)
                     self._send_ping(req, new_count, max_pings)
-                    logger.info(f"Ping {new_count}/{max_pings} for '{req.title}'")
+                    _metrics.inc("pings_sent")
+                    logger.info(f"[{req.id[:8]}] Ping {new_count}/{max_pings} for '{req.title}'")
 
         except Exception as e:
             logger.error(f"Error in check_pings: {e}")
@@ -124,15 +127,15 @@ class ApprovalScheduler:
             now = datetime.now(timezone.utc)
 
             for req in requests:
-                # Only remind once per day
+                # Only remind once per calendar day (UTC)
                 if req.last_reminder_at:
-                    since_last = now - req.last_reminder_at
-                    if since_last < timedelta(hours=23):
+                    if req.last_reminder_at.date() == now.date():
                         continue
 
                 self._send_daily_reminder(req)
                 self.db.update_last_reminder(req.id)
-                logger.info(f"Daily reminder sent for '{req.title}'")
+                _metrics.inc("daily_reminders_sent")
+                logger.info(f"[{req.id[:8]}] Daily reminder sent for '{req.title}'")
 
         except Exception as e:
             logger.error(f"Error in daily_reminders: {e}")

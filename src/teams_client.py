@@ -7,12 +7,25 @@ NEVER sends email. All communication is via Teams chat only.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Optional
 
 import httpx
 
 logger = logging.getLogger(__name__)
+
+_RETRY_MAX_ATTEMPTS = 3
+_RETRY_BASE_DELAY = 0.5  # seconds
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    """Return True if the error is transient and worth retrying."""
+    if isinstance(exc, (httpx.TimeoutException, httpx.ConnectError)):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500:
+        return True
+    return False
 
 
 @dataclass
@@ -63,65 +76,87 @@ class TeamsClient:
         Send a 1:1 Teams message to a user by their email (UPN).
         Uses relay server if Graph permissions are unavailable.
         NEVER sends email — Teams DM only.
+        Retries on transient errors (timeout, 5xx, connection).
         """
         if html:
             message = message.replace("\n", "<br>")
         if self.use_relay:
             return self._relay_send_message(user_email, message)
 
-        try:
-            chat_id = self._get_or_create_chat(user_email)
-            if not chat_id:
-                return TeamsSendResult(success=False, error=f"Could not create chat with {user_email}")
+        last_error: Exception | None = None
+        for attempt in range(_RETRY_MAX_ATTEMPTS):
+            try:
+                chat_id = self._get_or_create_chat(user_email)
+                if not chat_id:
+                    return TeamsSendResult(success=False, error=f"Could not create chat with {user_email}")
 
-            content_type = "html" if html else "text"
-            payload = {
-                "body": {
-                    "contentType": content_type,
-                    "content": message,
+                content_type = "html" if html else "text"
+                payload = {
+                    "body": {
+                        "contentType": content_type,
+                        "content": message,
+                    }
                 }
-            }
-            resp = httpx.post(
-                f"{self.GRAPH_BASE}/chats/{chat_id}/messages",
-                headers=self._headers,
-                json=payload,
-                timeout=30,
-            )
-            resp.raise_for_status()
-            data = resp.json()
+                resp = httpx.post(
+                    f"{self.GRAPH_BASE}/chats/{chat_id}/messages",
+                    headers=self._headers,
+                    json=payload,
+                    timeout=30,
+                )
+                resp.raise_for_status()
+                data = resp.json()
 
-            return TeamsSendResult(
-                success=True,
-                message_id=data.get("id", ""),
-                chat_id=chat_id,
-            )
-        except Exception as e:
-            logger.error(f"Error sending Teams DM to {user_email}: {e}")
-            return TeamsSendResult(success=False, error=str(e))
+                return TeamsSendResult(
+                    success=True,
+                    message_id=data.get("id", ""),
+                    chat_id=chat_id,
+                )
+            except Exception as e:
+                last_error = e
+                if attempt < _RETRY_MAX_ATTEMPTS - 1 and _is_transient_error(e):
+                    delay = _RETRY_BASE_DELAY * (2 ** attempt)
+                    logger.warning(f"Transient error sending DM to {user_email}, retrying in {delay:.1f}s: {e}")
+                    time.sleep(delay)
+                    continue
+                break
+
+        logger.error(f"Error sending Teams DM to {user_email}: {last_error}")
+        return TeamsSendResult(success=False, error=str(last_error))
 
     def send_self_note(self, message: str) -> TeamsSendResult:
-        """Send a message to your own 'Notes' chat in Teams."""
+        """Send a message to your own 'Notes' chat in Teams.
+        Retries on transient errors (timeout, 5xx, connection)."""
         if self.use_relay:
             return self._relay_send_self(message)
 
         html_message = message.replace("\n", "<br>")
-        try:
-            resp = httpx.post(
-                f"{self.GRAPH_BASE}/chats/48:notes/messages",
-                headers=self._headers,
-                json={"body": {"contentType": "html", "content": html_message}},
-                timeout=30,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            return TeamsSendResult(
-                success=True,
-                message_id=data.get("id", ""),
-                chat_id="48:notes",
-            )
-        except Exception as e:
-            logger.error(f"Error sending self note: {e}")
-            return TeamsSendResult(success=False, error=str(e))
+        last_error: Exception | None = None
+        for attempt in range(_RETRY_MAX_ATTEMPTS):
+            try:
+                resp = httpx.post(
+                    f"{self.GRAPH_BASE}/chats/48:notes/messages",
+                    headers=self._headers,
+                    json={"body": {"contentType": "html", "content": html_message}},
+                    timeout=30,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                return TeamsSendResult(
+                    success=True,
+                    message_id=data.get("id", ""),
+                    chat_id="48:notes",
+                )
+            except Exception as e:
+                last_error = e
+                if attempt < _RETRY_MAX_ATTEMPTS - 1 and _is_transient_error(e):
+                    delay = _RETRY_BASE_DELAY * (2 ** attempt)
+                    logger.warning(f"Transient error sending self note, retrying in {delay:.1f}s: {e}")
+                    time.sleep(delay)
+                    continue
+                break
+
+        logger.error(f"Error sending self note: {last_error}")
+        return TeamsSendResult(success=False, error=str(last_error))
 
     # ── Approval request message ──────────────────────────────────────
 

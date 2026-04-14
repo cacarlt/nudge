@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,6 +12,8 @@ import yaml
 from dotenv import load_dotenv
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 CONFIG_PATH = os.getenv("CONFIG_PATH", "config.yaml")
 
@@ -110,10 +113,24 @@ def load_config(path: str | None = None) -> AppConfig:
     )
 
     rr_raw = raw.get("round_robin", {})
+    timeout_minutes = rr_raw.get("timeout_minutes", 60)
+    escalation_check_seconds = rr_raw.get("escalation_check_seconds", 60)
+    poll_interval_seconds = rr_raw.get("poll_interval_seconds", 120)
+
+    if timeout_minutes < 1:
+        logger.warning(f"timeout_minutes={timeout_minutes} is too low, clamping to 1")
+        timeout_minutes = max(1, timeout_minutes)
+    if escalation_check_seconds > timeout_minutes * 60:
+        logger.warning(
+            f"escalation_check_seconds ({escalation_check_seconds}s) exceeds "
+            f"timeout_minutes ({timeout_minutes}m = {timeout_minutes * 60}s) — "
+            f"escalation may never trigger"
+        )
+
     round_robin = RoundRobinConfig(
-        timeout_minutes=rr_raw.get("timeout_minutes", 60),
-        poll_interval_seconds=rr_raw.get("poll_interval_seconds", 120),
-        escalation_check_seconds=rr_raw.get("escalation_check_seconds", 60),
+        timeout_minutes=timeout_minutes,
+        poll_interval_seconds=poll_interval_seconds,
+        escalation_check_seconds=escalation_check_seconds,
     )
 
     dash_raw = raw.get("dashboard", {})
@@ -131,12 +148,16 @@ def load_config(path: str | None = None) -> AppConfig:
     )
 
     teams_raw = raw.get("teams", {})
+    max_pings_raw = teams_raw.get("max_pings", 4)
+    max_pings = max(1, min(max_pings_raw, 10))
+    if max_pings != max_pings_raw:
+        logger.warning(f"max_pings clamped to {max_pings} (was {max_pings_raw}, valid range: 1-10)")
     teams = TeamsConfig(
         enabled=teams_raw.get("enabled", True),
         send_to_approver=teams_raw.get("send_to_approver", True),
         send_status_to_self=teams_raw.get("send_status_to_self", True),
         approval_chat_id=os.getenv("APPROVAL_CHAT_ID", teams_raw.get("approval_chat_id", "")),
-        max_pings=teams_raw.get("max_pings", 4),
+        max_pings=max_pings,
     )
 
     mode = os.getenv("NUDGE_MODE", raw.get("mode", "test"))
