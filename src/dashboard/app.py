@@ -279,7 +279,10 @@ async def create_approval(request: Request, background_tasks: BackgroundTasks):
     if not _db:
         raise HTTPException(500, "Not initialized")
 
-    from ..models import ApprovalRequest, ApprovalType
+    from datetime import datetime as _dt
+    from datetime import timezone as _tz
+
+    from ..models import ApprovalRequest, ApprovalType, RequestStatus
 
     body = await request.json()
     raw_type = body.get("type", "PR")
@@ -305,6 +308,18 @@ async def create_approval(request: Request, background_tasks: BackgroundTasks):
     direct_to = body.get("direct_to", "")
     chat_id = _config.teams.approval_chat_id if _config else ""
     is_test_mode = _config.mode == "test" if _config else False
+
+    # The initial chat message counts as the first ping
+    if post_to_chat and chat_id:
+        now_iso = _dt.now(_tz.utc).isoformat()
+        _db.conn.execute(
+            "UPDATE approval_requests SET ping_count = 1, last_pinged_at = ?, status = ?, updated_at = ? WHERE id = ?",
+            (now_iso, RequestStatus.PINGING.value, now_iso, req.id),
+        )
+        _db.conn.commit()
+        effective_status = RequestStatus.PINGING.value
+    else:
+        effective_status = RequestStatus.TEAM_CHAT_PENDING.value
 
     def _send_teams_messages():
         """Send Teams messages in the background so the API responds immediately."""
@@ -340,7 +355,7 @@ async def create_approval(request: Request, background_tasks: BackgroundTasks):
 
     return {
         "id": req.id,
-        "status": "team_chat_pending",
+        "status": effective_status,
         "posted_to": ("Approval Chat" if (post_to_chat and chat_id) else "Dashboard only"),
         "direct_to": direct_to,
     }

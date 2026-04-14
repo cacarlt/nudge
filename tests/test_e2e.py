@@ -105,6 +105,45 @@ class TestDashboardE2E(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["status"], "team_chat_pending")
 
+    def test_create_approval_with_chat_id_counts_first_ping(self):
+        """When a chat_id is configured, the initial message counts as ping 1."""
+        self.config.teams.approval_chat_id = "19:test-chat-id@thread.v2"
+        resp = self.client.post("/api/approvals", json={
+            "type": "PR",
+            "title": "First-ping test",
+            "url": "https://example.com/pr/99",
+        })
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["status"], "pinging")
+
+        # Verify the DB was updated
+        req = self.db.get_request(data["id"])
+        self.assertEqual(req.ping_count, 1)
+        self.assertEqual(req.status.value, "pinging")
+        self.assertIsNotNone(req.last_pinged_at)
+        # Reset for other tests
+        self.config.teams.approval_chat_id = ""
+
+    def test_create_approval_no_chat_stays_pending(self):
+        """When post_to_chat is False, ping_count stays 0 and status is team_chat_pending."""
+        self.config.teams.approval_chat_id = "19:test-chat-id@thread.v2"
+        resp = self.client.post("/api/approvals", json={
+            "type": "PR",
+            "title": "No-chat test",
+            "url": "https://example.com/pr/100",
+            "post_to_chat": False,
+        })
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["status"], "team_chat_pending")
+
+        req = self.db.get_request(data["id"])
+        self.assertEqual(req.ping_count, 0)
+        self.assertEqual(req.status.value, "team_chat_pending")
+        # Reset for other tests
+        self.config.teams.approval_chat_id = ""
+
     # ── List approvals ────────────────────────────────────────────────
 
     def test_list_approvals_empty(self):

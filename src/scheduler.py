@@ -111,8 +111,6 @@ class ApprovalScheduler:
                 else:
                     # Send follow-up ping in team chat
                     new_count = self.db.increment_ping(req.id)
-                    if req.ping_count == 0:
-                        self.db.update_request_status(req.id, RequestStatus.PINGING)
                     self._send_ping(req, new_count, max_pings)
                     logger.info(f"Ping {new_count}/{max_pings} for '{req.title}'")
 
